@@ -4,7 +4,7 @@ import {
 } from 'lucide-react'
 import { api } from './api'
 import type { Announcement, DemographicReport, Household, HouseholdDetail, Resident } from './types'
-import { EmptyState, NoticeBox, PageHeading, ageFromBirthdate, errText, formatDate, initials, type Notice, Modal } from './shared'
+import { EmptyState, NoticeBox, PageHeading, ageFromBirthdate, errText, formatDate, initials, type Notice, Modal, normalizePurok } from './shared'
 
 /* ------------------------------------------------------------------ */
 /* Resident picker: backend paginates residents, so search by name.    */
@@ -68,7 +68,7 @@ export function HouseholdsPage() {
       try {
         const p = new URLSearchParams()
         if (search.trim()) p.set('search', search.trim())
-        if (purok.trim()) p.set('purok_zone', purok.trim())
+        if (purok.trim()) p.set('purok_zone', normalizePurok(purok))
         const r = await api.households(p)
         if (!cancelled) setItems(r.data || [])
       } catch (e) { if (!cancelled) setNotice({ kind: 'error', text: errText(e, 'Could not load households.') }) }
@@ -93,7 +93,7 @@ export function HouseholdsPage() {
     <section className="panel list-panel">
       <form className="filter-bar" onSubmit={(e: FormEvent) => { e.preventDefault(); setReload(v => v + 1) }}>
         <label className="search-box"><Search size={17} /><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search household number, head, or address…" /></label>
-        <label className="select-wrap"><MapPin size={16} /><input value={purok} onChange={e => setPurok(e.target.value)} placeholder="Purok / zone" /></label>
+        <label className="select-wrap"><MapPin size={16} /><input value={purok} onChange={e => setPurok(e.target.value)} onBlur={() => setPurok(normalizePurok(purok))} placeholder="Purok / zone" /></label>
         <button className="button primary" type="submit"><Search size={16} /> Search</button>
         <button className="button secondary" type="button" onClick={() => { setSearch(''); setPurok(''); setReload(v => v + 1) }}><RefreshCw size={16} /> Reset</button>
       </form>
@@ -115,7 +115,6 @@ export function HouseholdsPage() {
   </>
 }
 
-function normalizePurok(value: string) { const m = value.trim().match(/^(purok|zone)\s*(\d+)$/i); return m ? `${m[1][0].toUpperCase()}${m[1].slice(1).toLowerCase()} ${m[2]}` : value.trim().replace(/\s+/g, ' ') }
 
 function CreateHouseholdModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
   const [number, setNumber] = useState('')
@@ -140,7 +139,7 @@ function CreateHouseholdModal({ onClose, onCreated }: { onClose: () => void; onC
     <form className="request-form" onSubmit={submit}>
       <div className="form-two">
         <label>Household number<input required value={number} onChange={e => setNumber(e.target.value)} placeholder="e.g. HH-0001" /></label>
-        <label>Purok / zone<input required value={purok} onChange={e => setPurok(e.target.value)} placeholder="e.g. Purok 1" /></label>
+        <label>Purok / zone<input required value={purok} onChange={e => setPurok(e.target.value)} onBlur={() => setPurok(normalizePurok(purok))} placeholder="e.g. Purok 1" /></label>
       </div>
       <label>Street address<input required value={head?.address_line || address} onChange={e => setAddress(e.target.value)} placeholder="House number, street" /></label>
       <ResidentPicker label="Head of family" value={head} onChange={r => { setHead(r); if (r?.address_line) setAddress(r.address_line) }} />

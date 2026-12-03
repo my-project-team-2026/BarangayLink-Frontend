@@ -48,7 +48,15 @@ export const api = {
   adminUsers: () => request<ApiResult<Array<{id:string;email:string;role:string;is_active:boolean;created_at:string}>>>('/admin/users'),
   createAdminUser: (email:string,password:string,role:string) => request<{success:boolean;data:unknown}>('/admin/users',{method:'POST',body:JSON.stringify({email,password,role})}),
   updateAdminUser: (id:string,role:string,is_active:boolean) => request<{success:boolean;data:unknown}>(`/admin/users/${encodeURIComponent(id)}`,{method:'PATCH',body:JSON.stringify({role,is_active})}),
-  auditLogs: () => request<ApiResult<Array<{id:string;table_name:string;record_id:string;action:string;performed_by:string;old_data:unknown;new_data:unknown;timestamp:string}>>>('/admin/audit-logs'),
+  auditLogs: (params?: { limit?: number; offset?: number; table_name?: string; action?: string }) => {
+    const qs = new URLSearchParams()
+    if (params?.limit) qs.set('limit', String(params.limit))
+    if (params?.offset) qs.set('offset', String(params.offset))
+    if (params?.table_name) qs.set('table_name', params.table_name)
+    if (params?.action) qs.set('action', params.action)
+    const query = qs.toString()
+    return request<ApiResult<Array<{id:string;table_name:string;record_id:string;action:string;performed_by:string;old_data:unknown;new_data:unknown;timestamp:string}>>>(`/admin/audit-logs${query ? `?${query}` : ''}`)
+  },
   login: (email: string, password: string) => request<{ success: boolean; token: string; user: User & { name: string }; message: string }>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
   register: (data: Record<string, unknown>) => request<{ success: boolean; message: string }>('/auth/register', { method: 'POST', body: JSON.stringify(data) }),
   profile: () => request<ApiResult<UserProfile>>('/auth/profile'),

@@ -92,3 +92,40 @@ export function Modal({ onClose, className = 'detail-modal', label, dismissOnBac
     </div>
   )
 }
+
+/** "juan DELA cruz" -> "Juan Dela Cruz"; keeps O'Brien / Anak-Pawis style words and accented letters intact. */
+export function titleCase(value: string) {
+  return value.trim().replace(/\s+/g, ' ').toLowerCase()
+    .replace(/(^|[\s\-.,/(])(\p{L})/gu, (_m, pre: string, ch: string) => pre + ch.toUpperCase())
+    .replace(/(^|\s)(\p{L})(['\u2019])(\p{L})/gu, (_m, pre: string, a: string, q: string, b: string) => pre + a + q + b.toUpperCase())
+}
+/** "purok1", "PUROK  1", "zone-3" -> "Purok 1" / "Zone 3"; any other zone name is capitalized word by word. */
+export function normalizePurok(value: string) {
+  const t = value.trim().replace(/\s+/g, ' ')
+  const m = t.match(/^(purok|zone)\s*[-.#]?\s*0*(\d+)$/i)
+  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1).toLowerCase()} ${m[2]}` : titleCase(t)
+}
+/** Default format applied to a resident form field when the user leaves it and when the form is saved. */
+export function formatField(key: string, value: string) {
+  if (key === 'purok_zone') return normalizePurok(value)
+  if (key === 'suffix') return value.trim().toUpperCase()
+  if (key === 'contact_number') { const c = normalizeContact(value); return c.ok ? c.value : value.trim() }
+  if (['first_name', 'middle_name', 'last_name', 'address_line'].includes(key)) return titleCase(value)
+  return value
+}
+
+/** Keeps only characters a phone number can contain, so letters cannot be typed. */
+export function sanitizeContactInput(value: string) {
+  return value.replace(/[^\d+\s\-()]/g, '').slice(0, 20)
+}
+/** Philippine mobile numbers: 09171234567, +639171234567 or 639171234567 -> "09171234567". Empty is allowed. */
+export function normalizeContact(value: string): { ok: boolean; value: string } {
+  const raw = value.trim()
+  if (!raw) return { ok: true, value: '' }
+  if (/[^\d+\s\-()]/.test(raw)) return { ok: false, value: raw }
+  const digits = raw.replace(/[\s\-()]/g, '').replace(/^\+/, '')
+  if (/\+/.test(digits)) return { ok: false, value: raw }
+  const m = digits.match(/^(?:63|0)(9\d{9})$/)
+  return m ? { ok: true, value: '0' + m[1] } : { ok: false, value: raw }
+}
+export const CONTACT_ERROR = 'Contact number must be a valid mobile number, for example 09171234567 or +639171234567.'

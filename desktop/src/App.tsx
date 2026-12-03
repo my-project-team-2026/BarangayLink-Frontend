@@ -8,7 +8,7 @@ import {
 } from 'lucide-react'
 import { api, ApiError, clearSession, getSavedUser, saveSession, pingApiHealth } from './api'
 import type { DashboardSummary, DocumentRequest, Resident, User } from './types'
-import { EmptyState, Modal, NoticeBox, PageHeading, ageFromBirthdate, formatDate, initials, type Notice } from './shared'
+import { EmptyState, Modal, NoticeBox, PageHeading, ageFromBirthdate, formatDate, initials, type Notice, titleCase, normalizePurok, formatField, sanitizeContactInput, normalizeContact, CONTACT_ERROR } from './shared'
 import { AnnouncementsPage, HouseholdsPage, ReportsPage } from './modules'
 import { SettingsPage, getStoredTheme, applyThemeMode, type ThemeMode } from './settings'
 
@@ -131,7 +131,7 @@ function App() {
             <Route path="/households" element={auth.user.role === 'Resident' ? <Navigate to="/" replace /> : <HouseholdsPage />} />
             <Route path="/announcements" element={<AnnouncementsPage role={auth.user.role} />} />
             <Route path="/reports" element={auth.user.role === 'Resident' ? <Navigate to="/" replace /> : <ReportsPage />} />
-            <Route path="/admin" element={auth.user.role !== 'Administrator' ? <Navigate to="/" replace /> : <AdminConsolePage />} />
+            <Route path="/admin" element={auth.user.role !== 'Administrator' ? <Navigate to="/" replace /> : <AdminConsolePage currentUserId={auth.user.id} />} />
             <Route path="/settings" element={<SettingsPage user={auth.user} onLogout={auth.logout} currentTheme={theme} onThemeChange={setTheme} />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
@@ -146,12 +146,13 @@ function App() {
   )
 }
 
-function AdminConsolePage() {
-  const [tab,setTab]=useState<'users'|'audit'>('users'); const [users,setUsers]=useState<Array<{id:string;email:string;role:string;is_active:boolean;created_at:string}>>([]); const [logs,setLogs]=useState<Array<{id:string;table_name:string;record_id:string;action:string;performed_by:string;timestamp:string;old_data:unknown;new_data:unknown}>>([]); const [notice,setNotice]=useState(''); const [email,setEmail]=useState(''); const [password,setPassword]=useState(''); const [role,setRole]=useState('Barangay Staff');
-  const load=async()=>{try{if(tab==='users')setUsers((await api.adminUsers()).data);else setLogs((await api.auditLogs()).data)}catch(e){setNotice(e instanceof Error?e.message:'Could not load administration data.')}}
-  useEffect(()=>{void load()},[tab]);
+function AdminConsolePage({ currentUserId }: { currentUserId: string }) {
+  const [tab,setTab]=useState<'users'|'audit'>('users'); const [users,setUsers]=useState<Array<{id:string;email:string;role:string;is_active:boolean;created_at:string}>>([]); const [logs,setLogs]=useState<Array<{id:string;table_name:string;record_id:string;action:string;performed_by:string;timestamp:string;old_data:unknown;new_data:unknown}>>([]); const [notice,setNotice]=useState(''); const [email,setEmail]=useState(''); const [password,setPassword]=useState(''); const [role,setRole]=useState('Barangay Staff'); const LOG_LIMIT=25; const [logTable,setLogTable]=useState(''); const [logAction,setLogAction]=useState(''); const [logPage,setLogPage]=useState(0); type Row={id:string;email:string;role:string;is_active:boolean}; const [pending,setPending]=useState<{user:Row;role:string;is_active:boolean}|null>(null); const [applying,setApplying]=useState(false);
+  const applyChange=async()=>{if(!pending)return;setApplying(true);try{await api.updateAdminUser(pending.user.id,pending.role,pending.is_active);setNotice(`Updated ${pending.user.email}.`);setPending(null);void load()}catch(err){setNotice(err instanceof Error?err.message:'Update failed');setPending(null)}finally{setApplying(false)}};
+  const load=async()=>{try{if(tab==='users')setUsers((await api.adminUsers()).data);else setLogs((await api.auditLogs({limit:LOG_LIMIT,offset:logPage*LOG_LIMIT,table_name:logTable||undefined,action:logAction||undefined})).data||[])}catch(e){setNotice(e instanceof Error?e.message:'Could not load administration data.')}}
+  useEffect(()=>{void load()},[tab,logTable,logAction,logPage]);
   const create=async(e:FormEvent)=>{e.preventDefault();try{await api.createAdminUser(email,password,role);setEmail('');setPassword('');setNotice('Account created.');void load()}catch(e){setNotice(e instanceof Error?e.message:'Could not create account.')}}
-  return <><PageHeading eyebrow="ADMINISTRATION" title="Users & audit history" subtitle="Manage staff access and review recorded database changes."/><div className="panel-tools"><button className={`button ${tab==='users'?'primary':'secondary'}`} onClick={()=>setTab('users')}>User accounts</button><button className={`button ${tab==='audit'?'primary':'secondary'}`} onClick={()=>setTab('audit')}>Audit log</button></div>{notice&&<p role="status">{notice}</p>}{tab==='users'?<><section className="panel request-form-panel"><h2>Create staff account</h2><form className="request-form" onSubmit={create}><div className="form-two"><label>Email<input type="email" required value={email} onChange={e=>setEmail(e.target.value)}/></label><label>Temporary password (8+ characters)<input type="password" minLength={8} required value={password} onChange={e=>setPassword(e.target.value)}/></label><label>Role<select value={role} onChange={e=>setRole(e.target.value)}><option>Barangay Staff</option><option>Administrator</option></select></label></div><button className="button primary">Create account</button></form></section><section className="panel list-panel"><div className="table-wrap"><table><thead><tr><th>Email</th><th>Role</th><th>Status</th><th>Access</th></tr></thead><tbody>{users.map(u=><tr key={u.id}><td>{u.email}</td><td><select value={u.role} onChange={async e=>{try{await api.updateAdminUser(u.id,e.target.value,u.is_active);void load()}catch(err){setNotice(err instanceof Error?err.message:'Update failed')}}}><option>Resident</option><option>Barangay Staff</option><option>Administrator</option></select></td><td>{u.is_active?'Active':'Inactive'}</td><td><button className="button secondary" onClick={async()=>{try{await api.updateAdminUser(u.id,u.role,!u.is_active);void load()}catch(err){setNotice(err instanceof Error?err.message:'Update failed')}}}>{u.is_active?'Deactivate':'Activate'}</button></td></tr>)}</tbody></table></div></section></>:<section className="panel list-panel"><div className="table-wrap"><table><thead><tr><th>Time</th><th>Table</th><th>Action</th><th>Record ID</th><th>Performed by</th></tr></thead><tbody>{logs.map(l=><tr key={l.id}><td>{formatDate(l.timestamp)}</td><td>{l.table_name}</td><td>{l.action}</td><td className="tracking">{l.record_id}</td><td>{l.performed_by||'System'}</td></tr>)}</tbody></table></div></section>}</>
+  return <><PageHeading eyebrow="ADMINISTRATION" title="Users & audit history" subtitle="Manage staff access and review recorded database changes."/><div className="panel-tools"><button className={`button ${tab==='users'?'primary':'secondary'}`} onClick={()=>setTab('users')}>User accounts</button><button className={`button ${tab==='audit'?'primary':'secondary'}`} onClick={()=>setTab('audit')}>Audit log</button></div>{notice&&<p role="status">{notice}</p>}{pending&&<Modal onClose={()=>setPending(null)} className="detail-modal" label="Confirm account change" dismissOnBackdrop={false}><div className="modal-head"><div><div className="eyebrow">CONFIRM CHANGE</div><h2>{pending.is_active!==pending.user.is_active?(pending.is_active?'Activate account?':'Deactivate account?'):'Change role?'}</h2></div></div><p>{pending.is_active!==pending.user.is_active?(pending.is_active?`${pending.user.email} will be able to sign in again.`:`${pending.user.email} will be signed out and will not be able to sign in until reactivated.`):`Change ${pending.user.email} from ${pending.user.role} to ${pending.role}? Their access changes immediately and they must sign in again.`}</p><div className="form-actions"><button className="button secondary" onClick={()=>setPending(null)} disabled={applying}>Cancel</button><button className="button primary" onClick={applyChange} disabled={applying}>{applying?'Saving…':'Confirm'}</button></div></Modal>}{tab==='users'?<><section className="panel request-form-panel"><h2>Create staff account</h2><form className="request-form" onSubmit={create}><div className="form-two"><label>Email<input type="email" required value={email} onChange={e=>setEmail(e.target.value)}/></label><label>Temporary password (8+ characters)<input type="password" minLength={8} required value={password} onChange={e=>setPassword(e.target.value)}/></label><label>Role<select value={role} onChange={e=>setRole(e.target.value)}><option>Barangay Staff</option><option>Administrator</option></select></label></div><button className="button primary">Create account</button></form></section><section className="panel list-panel"><div className="table-wrap"><table><thead><tr><th>Email</th><th>Role</th><th>Status</th><th>Access</th></tr></thead><tbody>{users.map(u=>{const self=u.id===currentUserId;return <tr key={u.id}><td>{u.email}{self&&<span className="table-sub">This is your account</span>}</td><td><select value={u.role} disabled={self} title={self?'You cannot change your own role':undefined} onChange={e=>setPending({user:u,role:e.target.value,is_active:u.is_active})}><option>Resident</option><option>Barangay Staff</option><option>Administrator</option></select></td><td>{u.is_active?'Active':'Inactive'}</td><td><button className="button secondary" disabled={self} title={self?'You cannot deactivate your own account':undefined} onClick={()=>setPending({user:u,role:u.role,is_active:!u.is_active})}>{u.is_active?'Deactivate':'Activate'}</button></td></tr>})}</tbody></table></div></section></>:<section className="panel list-panel"><div className="panel-head"><div><h2>Audit log</h2><p>Records changes to users, residents, households, household members, announcements, and document request statuses.</p></div></div><div className="filter-bar"><label className="select-wrap"><select aria-label="Filter by table" value={logTable} onChange={e=>{setLogTable(e.target.value);setLogPage(0)}}><option value="">All tables</option><option value="users">users</option><option value="residents">residents</option><option value="households">households</option><option value="household_members">household_members</option><option value="announcements">announcements</option><option value="document_requests">document_requests</option></select></label><label className="select-wrap"><select aria-label="Filter by action" value={logAction} onChange={e=>{setLogAction(e.target.value);setLogPage(0)}}><option value="">All actions</option><option value="INSERT">INSERT</option><option value="UPDATE">UPDATE</option><option value="DELETE">DELETE</option><option value="STATUS_CHANGE">STATUS_CHANGE</option></select></label></div>{logs.length===0?<EmptyState title="No audit records" text={logTable||logAction?'No records match these filters.':'No changes have been recorded yet.'}/>:<div className="table-wrap"><table><thead><tr><th>Time</th><th>Table</th><th>Action</th><th>Record ID</th><th>Performed by</th></tr></thead><tbody>{logs.map(l=><tr key={l.id}><td>{formatDate(l.timestamp)}</td><td>{l.table_name}</td><td>{l.action}</td><td className="tracking">{l.record_id}</td><td>{l.performed_by||'System'}</td></tr>)}</tbody></table></div>}<div className="table-foot"><span>Page {logPage+1}</span><span className="pagination-actions"><button className="button secondary" disabled={logPage===0} onClick={()=>setLogPage(v=>Math.max(0,v-1))}>Previous</button> <button className="button secondary" disabled={logs.length<LOG_LIMIT} onClick={()=>setLogPage(v=>v+1)}>Next</button></span></div></section>}</>
 }
 
 function localToday() {
@@ -412,6 +413,7 @@ function ResidentsPage({ role }: { role: string }) {
   const [selected, setSelected] = useState<Resident | null>(null)
   const [reload, setReload] = useState(0)
   const [page, setPage] = useState(1)
+  const [applied, setApplied] = useState({ search: '', purok: '', status: 'active' })
   const [total, setTotal] = useState(0)
   const [totalPages, setTotalPages] = useState(1)
   const [editor, setEditor] = useState<Resident | null | 'new'>(null)
@@ -421,9 +423,9 @@ function ResidentsPage({ role }: { role: string }) {
     setNotice(null)
     try {
       const p = new URLSearchParams()
-      if (search.trim()) p.set('search', search.trim())
-      if (purok) p.set('purok_zone', purok)
-      if (status && status !== 'all') p.set('status', status)
+      if (applied.search.trim()) p.set('search', applied.search.trim())
+      if (applied.purok.trim()) p.set('purok_zone', applied.purok.trim())
+      if (applied.status && applied.status !== 'all') p.set('status', applied.status)
       p.set('page', String(page)); p.set('limit', '20')
       const r = await api.residents(p)
       setResidents(r.data || []); setTotal(r.pagination?.total ?? (r.data || []).length); setTotalPages(r.pagination?.totalPages ?? 1)
@@ -440,7 +442,7 @@ function ResidentsPage({ role }: { role: string }) {
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    setPage(1); setReload(v => v + 1)
+    const tidyPurok = normalizePurok(purok); setPurok(tidyPurok); setApplied({ search, purok: tidyPurok, status }); setPage(1); setReload(v => v + 1)
   }
 
   return (
@@ -449,7 +451,7 @@ function ResidentsPage({ role }: { role: string }) {
         eyebrow="RECORDS"
         title="Resident management"
         subtitle="Create, update, archive, and review resident profiles in the central barangay database."
-        action={<><button className="button primary" onClick={() => setEditor('new')}><Plus size={16}/> Add resident</button><button className="button secondary" onClick={() => { setSearch(''); setPurok(''); setStatus('active'); setPage(1); setReload(v => v + 1) }}><RefreshCw size={16} /> Reset filters</button></>}
+        action={<><button className="button primary" onClick={() => setEditor('new')}><Plus size={16}/> Add resident</button><button className="button secondary" onClick={() => { setSearch(''); setPurok(''); setStatus('active'); setApplied({ search: '', purok: '', status: 'active' }); setPage(1); setReload(v => v + 1) }}><RefreshCw size={16} /> Reset filters</button></>}
       />
       {notice && <NoticeBox notice={notice} onDismiss={() => setNotice(null)} />}
       <div className="resident-summary">
@@ -561,12 +563,12 @@ function ResidentsPage({ role }: { role: string }) {
 function ResidentEditorModal({ resident, onClose, onSaved }: { resident: Resident | null; onClose:()=>void; onSaved:()=>void }) {
   const [form,setForm] = useState({first_name:resident?.first_name||'',middle_name:resident?.middle_name||'',last_name:resident?.last_name||'',suffix:resident?.suffix||'',birthdate:resident?.birthdate?.slice(0,10)||'',gender:resident?.gender||'',civil_status:resident?.civil_status||'Single',purok_zone:resident?.purok_zone||'',address_line:resident?.address_line||'',contact_number:resident?.contact_number||''})
   const [saving,setSaving]=useState(false); const [error,setError]=useState('')
-  const titleCase=(v:string)=>v.trim().toLowerCase().replace(/\b([\p{L}])/gu,m=>m.toUpperCase()).replace(/\s+/g,' ')
-  const normalizePurok=(v:string)=>{const m=v.trim().match(/^(purok|zone)\s*(\d+)$/i);return m?`${m[1][0].toUpperCase()}${m[1].slice(1).toLowerCase()} ${m[2]}`:v.trim().replace(/\s+/g,' ')}
   const today=localToday()
-  const change=(key:string,value:string)=>setForm(v=>({...v,[key]:key==='purok_zone'?normalizePurok(value):value}))
-  const submit=async(e:FormEvent)=>{e.preventDefault();setError('');if(!form.birthdate||form.birthdate>today){setError('Birthdate cannot be in the future. Please enter a valid birthdate.');return}const payload={...form,first_name:titleCase(form.first_name),middle_name:titleCase(form.middle_name),last_name:titleCase(form.last_name),suffix:form.suffix.trim().toUpperCase(),purok_zone:normalizePurok(form.purok_zone),address_line:titleCase(form.address_line)};setSaving(true);try{if(resident) await api.updateResident(resident.id,payload as Partial<Resident>); else await api.createResident(payload as Partial<Resident>);onSaved()}catch(err){setError(err instanceof Error?err.message:'Could not save resident.')}finally{setSaving(false)}}
-  return <Modal onClose={onClose} className="detail-modal" label="Resident record" dismissOnBackdrop={false}><div className="modal-head"><div><div className="eyebrow">RESIDENT RECORD</div><h2>{resident?'Edit resident':'Add resident'}</h2></div><button className="icon-button" onClick={onClose}><X size={18}/></button></div>{error&&<p className="form-error">{error}</p>}<form className="request-form" onSubmit={submit}><div className="form-grid"><label>First name<input required value={form.first_name} onChange={e=>change('first_name',e.target.value)}/></label><label>Middle name<input value={form.middle_name} onChange={e=>change('middle_name',e.target.value)}/></label><label>Last name<input required value={form.last_name} onChange={e=>change('last_name',e.target.value)}/></label><label>Suffix<input value={form.suffix} onChange={e=>change('suffix',e.target.value)}/></label><label>Birthdate<input type="date" required max={today} value={form.birthdate} onChange={e=>change('birthdate',e.target.value)}/></label><label>Gender<select value={form.gender} onChange={e=>change('gender',e.target.value)}><option value="">Not specified</option><option>Male</option><option>Female</option><option>Other</option></select></label><label>Civil status<select value={form.civil_status} onChange={e=>change('civil_status',e.target.value)}>{['Single','Married','Widowed','Divorced','Separated'].map(x=><option key={x}>{x}</option>)}</select></label><label>Purok / zone<input required value={form.purok_zone} onChange={e=>change('purok_zone',e.target.value)}/></label><label>Address<input required value={form.address_line} onChange={e=>change('address_line',e.target.value)}/></label><label>Contact number<input value={form.contact_number} onChange={e=>change('contact_number',e.target.value)}/></label></div><div className="form-actions"><button type="button" className="button secondary" onClick={onClose}>Cancel</button><button className="button primary" disabled={saving}>{saving?'Saving…':'Save resident'}</button></div></form></Modal>
+  const change=(key:string,value:string)=>setForm(v=>({...v,[key]:key==='contact_number'?sanitizeContactInput(value):value}))
+  const tidy=(key:string)=>setForm(v=>({...v,[key]:formatField(key,(v as Record<string,string>)[key]||'')}))
+  const findDuplicate=async(p:{first_name:string;middle_name:string;last_name:string;birthdate:string},selfId?:string)=>{const key=(v?:string|null)=>(v||'').trim().toLowerCase().replace(/\s+/g,' ');for(let pg=1;pg<=5;pg++){const r=await api.residents(new URLSearchParams({search:p.last_name,status:'all',page:String(pg),limit:'100'}));const hit=(r.data||[]).find(x=>x.id!==selfId&&key(x.first_name)===key(p.first_name)&&key(x.last_name)===key(p.last_name)&&(x.birthdate||'').slice(0,10)===p.birthdate&&(!key(x.middle_name)||!key(p.middle_name)||key(x.middle_name)===key(p.middle_name)));if(hit)return hit;if(pg>=(r.pagination?.totalPages||1))break}return undefined}
+  const submit=async(e:FormEvent)=>{e.preventDefault();setError('');if(!form.birthdate||form.birthdate>today){setError('Birthdate cannot be in the future. Please enter a valid birthdate.');return}const contact=normalizeContact(form.contact_number);if(!contact.ok){setError(CONTACT_ERROR);return}const payload={...form,contact_number:contact.value,first_name:titleCase(form.first_name),middle_name:titleCase(form.middle_name),last_name:titleCase(form.last_name),suffix:form.suffix.trim().toUpperCase(),purok_zone:normalizePurok(form.purok_zone),address_line:titleCase(form.address_line)};setSaving(true);try{const dup=await findDuplicate(payload,resident?.id);if(dup){setError(`${dup.first_name} ${dup.last_name} (born ${dup.birthdate.slice(0,10)}) is already recorded in ${dup.purok_zone}${dup.is_archived?' as an archived resident':''}. Open that record instead of adding a duplicate.`);return}if(resident) await api.updateResident(resident.id,payload as Partial<Resident>); else await api.createResident(payload as Partial<Resident>);onSaved()}catch(err){setError(err instanceof Error?err.message:'Could not save resident.')}finally{setSaving(false)}}
+  return <Modal onClose={onClose} className="detail-modal" label="Resident record" dismissOnBackdrop={false}><div className="modal-head"><div><div className="eyebrow">RESIDENT RECORD</div><h2>{resident?'Edit resident':'Add resident'}</h2></div><button className="icon-button" onClick={onClose}><X size={18}/></button></div>{error&&<p className="form-error">{error}</p>}<form className="request-form" onSubmit={submit}><div className="form-grid"><label>First name<input required value={form.first_name} onChange={e=>change('first_name',e.target.value)} onBlur={() => tidy('first_name')}/></label><label>Middle name<input value={form.middle_name} onChange={e=>change('middle_name',e.target.value)} onBlur={() => tidy('middle_name')}/></label><label>Last name<input required value={form.last_name} onChange={e=>change('last_name',e.target.value)} onBlur={() => tidy('last_name')}/></label><label>Suffix<input value={form.suffix} onChange={e=>change('suffix',e.target.value)} onBlur={() => tidy('suffix')}/></label><label>Birthdate<input type="date" required max={today} value={form.birthdate} onChange={e=>change('birthdate',e.target.value)}/></label><label>Gender<select value={form.gender} onChange={e=>change('gender',e.target.value)}><option value="">Not specified</option><option>Male</option><option>Female</option><option>Other</option></select></label><label>Civil status<select value={form.civil_status} onChange={e=>change('civil_status',e.target.value)}>{['Single','Married','Widowed','Divorced','Separated'].map(x=><option key={x}>{x}</option>)}</select></label><label>Purok / zone<input required value={form.purok_zone} onChange={e=>change('purok_zone',e.target.value)} onBlur={() => tidy('purok_zone')}/></label><label>Address<input required value={form.address_line} onChange={e=>change('address_line',e.target.value)} onBlur={() => tidy('address_line')}/></label><label>Contact number<input value={form.contact_number} onChange={e=>change('contact_number',e.target.value)} onBlur={() => tidy('contact_number')} inputMode="tel" maxLength={20}/></label></div><div className="form-actions"><button type="button" className="button secondary" onClick={onClose}>Cancel</button><button className="button primary" disabled={saving}>{saving?'Saving…':'Save resident'}</button></div></form></Modal>
 }
 
 function RequestsPage({ user }: { user: User }) {
@@ -874,9 +876,8 @@ function RegisterPage() {
   const [loading, setLoading] = useState(false)
   const navigate = useNavigate()
 
-  const titleCase = (v:string) => v.trim().toLowerCase().replace(/\b([\p{L}])/gu,m=>m.toUpperCase()).replace(/\s+/g,' ')
-  const normalizePurok = (v:string) => { const m=v.trim().match(/^(purok|zone)\s*(\d+)$/i); return m ? `${m[1][0].toUpperCase()}${m[1].slice(1).toLowerCase()} ${m[2]}` : v.trim().replace(/\s+/g,' ') }
-  const change = (key: keyof typeof form, value: string) => setForm(old => ({ ...old, [key]: key==='purok_zone' ? normalizePurok(value) : value }))
+  const change = (key: keyof typeof form, value: string) => setForm(old => ({ ...old, [key]: key==='contact_number' ? sanitizeContactInput(value) : value }))
+  const tidy = (key: keyof typeof form) => setForm(old => ({ ...old, [key]: formatField(key, old[key] || '') }))
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -886,12 +887,14 @@ function RegisterPage() {
     const [year, month, day] = dateParts
     const validDate = dateParts.length === 3 && year > 0 && month >= 1 && month <= 12 && day >= 1 && day <= 31 && new Date(Date.UTC(year, month - 1, day)).getUTCFullYear() === year && new Date(Date.UTC(year, month - 1, day)).getUTCMonth() === month - 1 && new Date(Date.UTC(year, month - 1, day)).getUTCDate() === day
     if (!validDate || form.birthdate > localToday()) { setError('Enter a valid birthdate that is not in the future.'); return }
+    const contact = normalizeContact(form.contact_number)
+    if (!contact.ok) { setError(CONTACT_ERROR); return }
     setLoading(true)
     try {
       const result = await api.register({
         ...form, first_name:titleCase(form.first_name), middle_name:titleCase(form.middle_name) || undefined, last_name:titleCase(form.last_name), purok_zone:normalizePurok(form.purok_zone), address_line:titleCase(form.address_line),
         gender: form.gender || undefined,
-        contact_number: form.contact_number || undefined
+        contact_number: contact.value || undefined
       })
       setSuccess(result.message || 'Account created. You can now sign in.')
       setTimeout(() => navigate('/'), 1000)
@@ -933,15 +936,15 @@ function RegisterPage() {
           <div className="register-grid three">
             <label>
               First name
-              <input required value={form.first_name} onChange={e => change('first_name', e.target.value)} />
+              <input required value={form.first_name} onChange={e => change('first_name', e.target.value)} onBlur={() => tidy('first_name')} />
             </label>
             <label>
               Middle name <span className="optional">(optional)</span>
-              <input value={form.middle_name} onChange={e => change('middle_name', e.target.value)} />
+              <input value={form.middle_name} onChange={e => change('middle_name', e.target.value)} onBlur={() => tidy('middle_name')} />
             </label>
             <label>
               Last name
-              <input required value={form.last_name} onChange={e => change('last_name', e.target.value)} />
+              <input required value={form.last_name} onChange={e => change('last_name', e.target.value)} onBlur={() => tidy('last_name')} />
             </label>
             <label>
               Birthdate
@@ -958,15 +961,15 @@ function RegisterPage() {
             </label>
             <label>
               Contact number
-              <input value={form.contact_number} onChange={e => change('contact_number', e.target.value)} placeholder="09xx xxx xxxx" />
+              <input value={form.contact_number} onChange={e => change('contact_number', e.target.value)} onBlur={() => tidy('contact_number')} inputMode="tel" maxLength={20} placeholder="09xx xxx xxxx" />
             </label>
             <label>
               Purok / zone
-              <input required value={form.purok_zone} onChange={e => change('purok_zone', e.target.value)} placeholder="e.g. Purok 1" />
+              <input required value={form.purok_zone} onChange={e => change('purok_zone', e.target.value)} onBlur={() => tidy('purok_zone')} placeholder="e.g. Purok 1" />
             </label>
             <label className="span-two">
               Complete address
-              <input required value={form.address_line} onChange={e => change('address_line', e.target.value)} placeholder="House number, street, barangay" />
+              <input required value={form.address_line} onChange={e => change('address_line', e.target.value)} onBlur={() => tidy('address_line')} placeholder="House number, street, barangay" />
             </label>
           </div>
           <div className="register-actions">
